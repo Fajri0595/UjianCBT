@@ -4861,6 +4861,34 @@
     // ════════════════════════════════════════════════════════
     // DIAGNOSTIK SISTEM
     // ════════════════════════════════════════════════════════
+    function triggerSeedDummyData() {
+      if (!confirm('Muat 2 Paket Ujian Uji Coba (TOEFL Inggris 16 soal + 4 audio asli, dan TOAFL Arab 10 soal RTL) beserta 3 kode akses peserta uji coba (DEMO-EN01, DEMO-EN02, DEMO-AR01)?')) return;
+      const box = document.getElementById('diagnosticsResult');
+      if (box) box.innerHTML = `<div class="skeleton" style="height:64px;"></div>`;
+      gasRun
+        .withSuccessHandler(res => {
+          if (!res || !res.success) {
+            showToast('Gagal', (res && res.message) || 'Gagal memuat data uji coba.', 'danger');
+            if (box) box.innerHTML = '';
+            return;
+          }
+          showToast('Data Uji Coba Siap', res.message, 'success');
+          if (box) {
+            box.innerHTML = `
+              <div style="background:var(--success-bg);color:var(--success-text);border-radius:var(--radius-input);padding:14px;font-size:13px;line-height:1.6;">
+                <strong><i class="bi bi-check-circle-fill"></i> Paket Uji Coba Berhasil Dimuat!</strong><br>
+                &bull; <strong>TOEFL ITP Inggris (16 Soal + 4 Audio Asli):</strong> gunakan kode akses <code>DEMO-EN01</code> atau <code>DEMO-EN02</code> di tab Peserta Ujian.<br>
+                &bull; <strong>TOAFL Bahasa Arab RTL (10 Soal, Skala 0–100):</strong> gunakan kode akses <code>DEMO-AR01</code> di tab Peserta Ujian.
+              </div>`;
+          }
+        })
+        .withFailureHandler(err => {
+          if (box) box.innerHTML = '';
+          showToast('Error', err.message, 'danger');
+        })
+        .seedDummyDemoData();
+    }
+
     function runDiagnostics() {
       const box = document.getElementById('diagnosticsResult');
       box.innerHTML = `<div class="skeleton" style="height:80px;"></div>`;

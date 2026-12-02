@@ -78,7 +78,8 @@ const ACTION_PERMISSIONS = {
   getRombelComparison: 'ADMIN',
   getActivityLog: 'ADMIN',
   saveSystemSettings: 'ADMIN',
-  runDiagnostics: 'ADMIN'
+  runDiagnostics: 'ADMIN',
+  seedDummyDemoData: 'ADMIN'
 };
 
 module.exports = async function handler(req, res) {

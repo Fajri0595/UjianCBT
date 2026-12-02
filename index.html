@@ -1167,9 +1167,12 @@
       </form>
 
       <div class="form-section-card" style="margin-top:24px;">
-        <div class="fs-title"><i class="bi bi-heart-pulse"></i> Diagnostik Sistem & Database</div>
-        <div class="fs-sub">Cek status koneksi server API, driver PostgreSQL, dan integritas tabel database relasional.</div>
-        <button type="button" class="btn-cbt btn-cbt-outline" onclick="runDiagnostics()"><i class="bi bi-play-circle"></i> Jalankan Diagnostik Sistem</button>
+        <div class="fs-title"><i class="bi bi-heart-pulse"></i> Diagnostik Sistem &amp; Paket Uji Coba (Dummy)</div>
+        <div class="fs-sub">Cek status koneksi server API &amp; database, atau muat paket ujian uji coba (TOEFL Inggris lengkap dengan 4 audio dialog/kuliah asli &amp; TOAFL Arab RTL).</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button type="button" class="btn-cbt btn-cbt-outline" onclick="runDiagnostics()"><i class="bi bi-play-circle"></i> Jalankan Diagnostik Sistem</button>
+          <button type="button" class="btn-cbt btn-cbt-teal" onclick="triggerSeedDummyData()"><i class="bi bi-database-add"></i> Muat Paket Uji Coba (Inggris + Audio &amp; Arab)</button>
+        </div>
         <div id="diagnosticsResult" style="margin-top:16px;"></div>
       </div>
     </section>

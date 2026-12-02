@@ -43,7 +43,9 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
-  '.mp3': 'audio/mpeg'
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.csv': 'text/csv; charset=utf-8'
 };
 
 const server = http.createServer(async (req, res) => {
