@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS ujian (
   "Status" VARCHAR(30) DEFAULT 'Draft',
   "Acak_Jawaban" BOOLEAN DEFAULT FALSE,
   "Acak_Soal" BOOLEAN DEFAULT TRUE,
+  "Skema_Skor" VARCHAR(40) DEFAULT 'default',
   "Kunci_Setelah_Submit" BOOLEAN DEFAULT TRUE
 );
 
@@ -111,7 +112,12 @@ CREATE TABLE IF NOT EXISTS hasil_ujian (
   "Skor_Listening" INT DEFAULT 0,
   "Skor_Grammar" INT DEFAULT 0,
   "Skor_Reading" INT DEFAULT 0,
+  "Scaled_Listening" INT DEFAULT 0,
+  "Scaled_Grammar" INT DEFAULT 0,
+  "Scaled_Reading" INT DEFAULT 0,
   "Skor_Total" INT DEFAULT 0,
+  "Skema_Skor" VARCHAR(40) DEFAULT '',
+  "Level_CEFR" VARCHAR(20) DEFAULT '',
   "Status_Lulus" VARCHAR(50) DEFAULT 'Sedang Berjalan',
   "Waktu_Mulai" TIMESTAMPTZ,
   "Waktu_Selesai" TIMESTAMPTZ,

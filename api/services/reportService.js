@@ -6,7 +6,7 @@
 
 const { query, queryOne, ensureSchema, getPool } = require('../db');
 const { getAuthContext, DEFAULT_GOOGLE_CLIENT_ID, generateDeviceTrustToken } = require('../auth');
-const { createResponse, logActivity } = require('./common');
+const { createResponse, logActivity, generateCertificateCode } = require('./common');
 
 async function runDiagnostics() {
   const report = {
@@ -168,17 +168,29 @@ async function getAdminDashboardData() {
 }
 
 async function getGlobalReport(filterUjian) {
-  let sql = `SELECT "ID_Hasil", "ID_Peserta", "Nama_Peserta", "ID_Ujian", "Skor_Listening", "Skor_Grammar", "Skor_Reading", "Skor_Total", "Status_Lulus", "Waktu_Mulai", "Waktu_Selesai", "Status"
-             FROM hasil_ujian WHERE "Status" = 'Selesai'`;
+  let sql = `
+    SELECT h."ID_Hasil", h."ID_Peserta", h."Nama_Peserta", h."ID_Ujian",
+           h."Skor_Listening", h."Skor_Grammar", h."Skor_Reading",
+           h."Scaled_Listening", h."Scaled_Grammar", h."Scaled_Reading",
+           h."Skor_Total", h."Skema_Skor", h."Level_CEFR", h."Jumlah_Pelanggaran",
+           h."Status_Lulus", h."Waktu_Mulai", h."Waktu_Selesai", h."Status",
+           u."Nama_Ujian", u."Passing_Score"
+    FROM hasil_ujian h
+    LEFT JOIN ujian u ON u."ID_Ujian" = h."ID_Ujian"
+    WHERE h."Status" = 'Selesai'`;
   const params = [];
   if (filterUjian) {
-    sql += ' AND "ID_Ujian" = $1';
+    sql += ' AND h."ID_Ujian" = $1';
     params.push(filterUjian);
   }
-  sql += ' ORDER BY "Skor_Total" DESC';
+  sql += ' ORDER BY h."Skor_Total" DESC';
 
   const { rows } = await query(sql, params);
-  return createResponse(true, rows, 'OK');
+  const enriched = rows.map((r) => ({
+    ...r,
+    verifyCode: generateCertificateCode(r.ID_Hasil, r.ID_Peserta, r.Skor_Total)
+  }));
+  return createResponse(true, enriched, 'OK');
 }
 
 async function getRombelComparison(idUjian) {

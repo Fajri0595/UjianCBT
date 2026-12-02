@@ -1061,6 +1061,7 @@
     const NAV_MENUS = {
       admin: [
         { id: 'adminDashboard', icon: 'bi-grid-1x2-fill', i18n: 'navDashboard', label: 'Dashboard', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' },
+        { id: 'liveProctoring', icon: 'bi-broadcast-pin', i18n: 'navLiveProctoring', label: 'Live Monitor', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' },
         { id: 'dosenDashboard', icon: 'bi-journal-richtext', i18n: 'navMyExamsAdmin', label: 'Ujian Saya (Admin)', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' },
         { id: 'bankSoal', icon: 'bi-collection-fill', i18n: 'navBankSoal', label: 'Bank Soal', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' },
         { id: 'manageExams', icon: 'bi-bookmarks-fill', i18n: 'navCatalog', label: 'Katalog Ujian', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' },
@@ -1073,6 +1074,7 @@
       ],
       dosen: [
         { id: 'dosenDashboard', icon: 'bi-journal-richtext', i18n: 'navMyExams', label: 'My Exams', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' },
+        { id: 'liveProctoring', icon: 'bi-broadcast-pin', i18n: 'navLiveProctoring', label: 'Live Monitor', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' },
         { id: 'bankSoal', icon: 'bi-collection-fill', i18n: 'navBankSoal', label: 'Bank Soal', groupI18n: 'navGroupMain', groupLabel: 'Utama & Akademik' }
       ]
     };
@@ -1133,9 +1135,14 @@
       document.getElementById('staffSidebar').classList.remove('show');
       window.scrollTo(0, 0);
     
+      if (sectionId !== 'liveProctoring' && typeof stopLiveProctorAutoRefresh === 'function') {
+        stopLiveProctorAutoRefresh();
+      }
+
       const loaders = {
         dosenDashboard: loadDosenDashboard,
         adminDashboard: loadAdminDashboard,
+        liveProctoring: initLiveProctoringPage,
         manageLecturers: loadLecturers,
         manageParticipants: loadParticipants,
         manageExams: loadAllExamsAdmin,
@@ -2207,31 +2214,64 @@
           clearActiveExamStorage(appState.currentExam.ID_Ujian);
           disableExamProtection();
           const d = res.data || {};
+          const schemeLabelEl = document.getElementById('finalScoreSchemeLabel');
+          const cefrBadgeEl = document.getElementById('cefrLevelBadge');
+          const certBtnEl = document.getElementById('btnPrintParticipantCert');
+          window._lastParticipantCertData = null;
 
           if (d.scoreHeld || appState.releaseScore === 'held') {
+            if (schemeLabelEl) schemeLabelEl.textContent = 'Hasil Ujian Ditahan';
             document.getElementById('finalScoreDisplay').innerHTML = `<span style="font-size:24px;color:var(--text-muted);"><i class="bi bi-shield-lock"></i> Hasil Ditahan</span>`;
             document.getElementById('passStatusBadge').innerHTML = `<span class="badge-pill badge-warning"><span class="dot"></span> MENUNGGU VERIFIKASI PENGUJI</span>`;
+            if (cefrBadgeEl) cefrBadgeEl.innerHTML = '';
+            if (certBtnEl) certBtnEl.style.display = 'none';
             document.getElementById('scoreListeningBox').textContent = '-';
             document.getElementById('scoreGrammarBox').textContent = '-';
             document.getElementById('scoreReadingBox').textContent = '-';
           } else {
+            if (schemeLabelEl) schemeLabelEl.textContent = d.modeLabel || 'Total Nilai Konversi (TOEFL Score)';
             document.getElementById('finalScoreDisplay').innerHTML = `${d.skorTotal}<span style="font-size:20px;color:var(--text-muted);"> / ${d.skalaMax || 677}</span>`;
             document.getElementById('passStatusBadge').innerHTML = d.statusLulus === 'Lulus'
               ? `<span class="badge-pill badge-success"><span class="dot"></span> PASSED (LULUS)</span>`
               : `<span class="badge-pill badge-danger"><span class="dot"></span> TIDAK LULUS</span>`;
-            
+            if (cefrBadgeEl) {
+              cefrBadgeEl.innerHTML = d.cefrLevel
+                ? `<span class="badge-pill badge-indigo"><i class="bi bi-award"></i> Level CEFR: ${escapeHtml(d.cefrLevel)}</span>`
+                : '';
+            }
+
             if (d.sectionHidden || appState.showSectionBreakdown === false) {
               document.getElementById('scoreListeningBox').textContent = 'Dirahasiakan';
               document.getElementById('scoreGrammarBox').textContent = 'Dirahasiakan';
               document.getElementById('scoreReadingBox').textContent = 'Dirahasiakan';
             } else {
-              const lScaled = d.scaledListening !== undefined ? ` (Skor: ${d.scaledListening})` : '';
-              const gScaled = d.scaledGrammar !== undefined ? ` (Skor: ${d.scaledGrammar})` : '';
-              const rScaled = d.scaledReading !== undefined ? ` (Skor: ${d.scaledReading})` : '';
-              document.getElementById('scoreListeningBox').textContent = `${d.skorListening}/${d.maxListening}${lScaled}`;
-              document.getElementById('scoreGrammarBox').textContent = `${d.skorGrammar}/${d.maxGrammar}${gScaled}`;
-              document.getElementById('scoreReadingBox').textContent = `${d.skorReading}/${d.maxReading}${rScaled}`;
+              const fmtSec = (raw, max, scaled) => {
+                if (!max || Number(max) <= 0) return '—';
+                return scaled !== undefined && scaled > 0 ? `${raw}/${max} (Konversi: ${scaled})` : `${raw}/${max}`;
+              };
+              document.getElementById('scoreListeningBox').textContent = fmtSec(d.skorListening, d.maxListening, d.scaledListening);
+              document.getElementById('scoreGrammarBox').textContent = fmtSec(d.skorGrammar, d.maxGrammar, d.scaledGrammar);
+              document.getElementById('scoreReadingBox').textContent = fmtSec(d.skorReading, d.maxReading, d.scaledReading);
             }
+
+            window._lastParticipantCertData = {
+              ID_Hasil: d.idHasil || 'HSL-CBT',
+              Nama_Peserta: d.namaPeserta || (appState.participant && appState.participant.Nama) || 'Peserta',
+              Nama_Ujian: d.namaUjian || (appState.currentExam && appState.currentExam.Nama_Ujian) || 'Ujian Kemahiran Kebahasaan',
+              Skor_Listening: d.skorListening || 0,
+              Skor_Grammar: d.skorGrammar || 0,
+              Skor_Reading: d.skorReading || 0,
+              Scaled_Listening: d.scaledListening || 0,
+              Scaled_Grammar: d.scaledGrammar || 0,
+              Scaled_Reading: d.scaledReading || 0,
+              Skor_Total: d.skorTotal || 0,
+              Skema_Skor: d.skemaSkor || 'toefl_itp',
+              Level_CEFR: d.cefrLevel || '',
+              Status_Lulus: d.statusLulus || 'Selesai',
+              Waktu_Selesai: d.waktuSelesai || new Date().toISOString(),
+              verifyCode: d.verifyCode || ''
+            };
+            if (certBtnEl) certBtnEl.style.display = '';
           }
           navigateTo('scoreResult');
         })
@@ -2369,6 +2409,16 @@
       }
     }
 
+    function handleExamSchemeChange(schemeVal) {
+      if (appState.editingExamId) return;
+      const passEl = document.getElementById('examPassing');
+      if (!passEl) return;
+      if (schemeVal === 'single_section_100') passEl.value = 70;
+      else if (schemeVal === 'single_section_toefl') passEl.value = 50;
+      else if (schemeVal === 'toefl_itp') passEl.value = 500;
+      else if (schemeVal === 'default') passEl.value = Number(appState.systemSettings && appState.systemSettings.passingScoreDefault) || 500;
+    }
+
     function editExam(idUjian) {
       const exam = (window._dosenExamsCache || []).find(e => e.ID_Ujian === idUjian) ||
                    (window._allExamsCache || []).find(e => e.ID_Ujian === idUjian);
@@ -2382,6 +2432,8 @@
       document.getElementById('examPassing').value = exam.Passing_Score;
       document.getElementById('examBuka').value = toDatetimeLocal(exam.Tanggal_Buka);
       document.getElementById('examTutup').value = toDatetimeLocal(exam.Tanggal_Tutup);
+      const skemaEl = document.getElementById('examSkemaSkor');
+      if (skemaEl) skemaEl.value = exam.Skema_Skor || 'default';
       const acakSoalEl = document.getElementById('examAcakSoal');
       const acakJwbEl = document.getElementById('examAcakJawaban');
       if (acakSoalEl) acakSoalEl.checked = exam.Acak_Soal === undefined ? true : (exam.Acak_Soal === true || exam.Acak_Soal === 'true' || exam.Acak_Soal === 1);
@@ -2399,6 +2451,7 @@
 
       const acakSoalEl = document.getElementById('examAcakSoal');
       const acakJwbEl = document.getElementById('examAcakJawaban');
+      const skemaEl = document.getElementById('examSkemaSkor');
 
       const examObj = {
         ID_Ujian: appState.editingExamId || undefined,
@@ -2410,6 +2463,7 @@
         Tanggal_Buka: document.getElementById('examBuka').value,
         Tanggal_Tutup: document.getElementById('examTutup').value,
         Status: statusValue,
+        Skema_Skor: skemaEl ? skemaEl.value : 'default',
         Acak_Soal: acakSoalEl ? acakSoalEl.checked : true,
         Acak_Jawaban: acakJwbEl ? acakJwbEl.checked : true,
         Kunci_Setelah_Submit: true
@@ -2741,10 +2795,26 @@
             statCard('bi-percent','icon-bg-indigo', total ? Math.round(lulus/total*100)+'%' : '0%', 'Tingkat Kelulusan') +
             statCard('bi-trophy','icon-bg-coral', tinggi, 'Skor Tertinggi');
     
-          document.getElementById('dosenResultsTableBody').innerHTML = hasil.length ? hasil.map(h => `
-            <tr><td>${escapeHtml(h.Nama_Peserta)}</td><td>${Number(h.Skor_Listening) || 0}</td><td>${Number(h.Skor_Grammar) || 0}</td><td>${Number(h.Skor_Reading) || 0}</td>
-            <td><strong>${Number(h.Skor_Total) || 0}</strong></td><td>${h.Status_Lulus === 'Lulus' ? '<span class="badge-pill badge-success"><span class="dot"></span>LULUS</span>' : '<span class="badge-pill badge-danger"><span class="dot"></span>TIDAK LULUS</span>'}</td></tr>
-          `).join('') : `<tr><td colspan="6"><div class="empty-state"><i class="bi bi-clipboard-x"></i>Belum ada peserta yang menyelesaikan ujian ini.</div></td></tr>`;
+          document.getElementById('dosenResultsTableBody').innerHTML = hasil.length ? hasil.map(h => {
+            const cefrPill = h.Level_CEFR ? ` <span class="badge-pill badge-indigo" style="font-size:10px;padding:2px 7px;">${escapeHtml(h.Level_CEFR)}</span>` : '';
+            const lSub = h.Scaled_Listening ? `<div style="font-size:10.5px;color:var(--text-muted);">Konv: ${Number(h.Scaled_Listening)}</div>` : '';
+            const gSub = h.Scaled_Grammar ? `<div style="font-size:10.5px;color:var(--text-muted);">Konv: ${Number(h.Scaled_Grammar)}</div>` : '';
+            const rSub = h.Scaled_Reading ? `<div style="font-size:10.5px;color:var(--text-muted);">Konv: ${Number(h.Scaled_Reading)}</div>` : '';
+            return `
+            <tr>
+              <td><strong>${escapeHtml(h.Nama_Peserta)}</strong></td>
+              <td>${Number(h.Skor_Listening) || 0}${lSub}</td>
+              <td>${Number(h.Skor_Grammar) || 0}${gSub}</td>
+              <td>${Number(h.Skor_Reading) || 0}${rSub}</td>
+              <td><strong>${Number(h.Skor_Total) || 0}</strong>${cefrPill}</td>
+              <td>${h.Status_Lulus === 'Lulus' ? '<span class="badge-pill badge-success"><span class="dot"></span>LULUS</span>' : '<span class="badge-pill badge-danger"><span class="dot"></span>TIDAK LULUS</span>'}</td>
+              <td style="text-align:right;">
+                <button class="btn-cbt btn-cbt-outline" style="padding:4px 10px;font-size:11.5px;" onclick="printCertificateFromCache('${escapeJsStr(h.ID_Hasil)}', 'dosen')">
+                  <i class="bi bi-award"></i> Sertifikat
+                </button>
+              </td>
+            </tr>`;
+          }).join('') : `<tr><td colspan="7"><div class="empty-state"><i class="bi bi-clipboard-x"></i>Belum ada peserta yang menyelesaikan ujian ini.</div></td></tr>`;
     
           window._currentResultsCache = hasil;
         })
@@ -3665,33 +3735,36 @@
 
               <!-- Skor Total -->
               <div class="card-cbt" style="text-align:center;padding:18px;background:var(--bg-canvas);border:1px solid var(--border-color);margin-bottom:16px;">
-                <div style="font-size:11.5px;color:var(--text-muted);font-weight:600;letter-spacing:.04em;text-transform:uppercase;">TOTAL SKOR KONVERSI (TOEFL)</div>
+                <div style="font-size:11.5px;color:var(--text-muted);font-weight:600;letter-spacing:.04em;text-transform:uppercase;">${escapeHtml(getScoreSchemeDisplayName(d.Skema_Skor))}</div>
                 <div style="font-size:38px;font-weight:800;color:var(--primary);margin-top:4px;">${d.Skor_Total || 0}</div>
+                ${d.Level_CEFR ? `<div style="margin-top:6px;"><span class="badge-pill badge-indigo"><i class="bi bi-award"></i> CEFR ${escapeHtml(d.Level_CEFR)}</span></div>` : ''}
               </div>
 
               <!-- Rincian Nilai Per Seksi -->
               <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:10px;">
                 <div class="card-cbt" style="padding:12px;text-align:center;border-top:3px solid var(--primary);">
                   <div style="font-size:11px;color:var(--text-muted);font-weight:600;">LISTENING</div>
-                  <div style="font-size:20px;font-weight:700;color:var(--text-main);margin-top:4px;">${d.Skor_Listening || 0}</div>
-                  <div style="font-size:10.5px;color:var(--text-muted);">Jawaban Benar</div>
+                  <div style="font-size:20px;font-weight:700;color:var(--text-main);margin-top:4px;">${d.Scaled_Listening || d.Skor_Listening || 0}</div>
+                  <div style="font-size:10.5px;color:var(--text-muted);">Benar: ${d.Skor_Listening || 0}</div>
                 </div>
                 <div class="card-cbt" style="padding:12px;text-align:center;border-top:3px solid #F59E0B;">
                   <div style="font-size:11px;color:var(--text-muted);font-weight:600;">STRUCTURE</div>
-                  <div style="font-size:20px;font-weight:700;color:var(--text-main);margin-top:4px;">${d.Skor_Grammar || 0}</div>
-                  <div style="font-size:10.5px;color:var(--text-muted);">Jawaban Benar</div>
+                  <div style="font-size:20px;font-weight:700;color:var(--text-main);margin-top:4px;">${d.Scaled_Grammar || d.Skor_Grammar || 0}</div>
+                  <div style="font-size:10.5px;color:var(--text-muted);">Benar: ${d.Skor_Grammar || 0}</div>
                 </div>
                 <div class="card-cbt" style="padding:12px;text-align:center;border-top:3px solid #6366F1;">
                   <div style="font-size:11px;color:var(--text-muted);font-weight:600;">READING</div>
-                  <div style="font-size:20px;font-weight:700;color:var(--text-main);margin-top:4px;">${d.Skor_Reading || 0}</div>
-                  <div style="font-size:10.5px;color:var(--text-muted);">Jawaban Benar</div>
+                  <div style="font-size:20px;font-weight:700;color:var(--text-main);margin-top:4px;">${d.Scaled_Reading || d.Skor_Reading || 0}</div>
+                  <div style="font-size:10.5px;color:var(--text-muted);">Benar: ${d.Skor_Reading || 0}</div>
                 </div>
               </div>
             </div>
-            <div class="modal-footer-cbt">
+            <div class="modal-footer-cbt" style="justify-content:space-between;">
+              <button class="btn-cbt btn-cbt-primary" onclick="printOfficialCertificate(window._activeScoreDetailCert)"><i class="bi bi-award-fill"></i> Cetak E-Sertifikat / Transkrip (PDF)</button>
               <button class="btn-cbt btn-cbt-ghost" onclick="closeModal('modalGeneric')">Tutup</button>
             </div>
           `;
+          window._activeScoreDetailCert = Object.assign({}, d, { Nama_Peserta: d.Nama_Peserta || namaPeserta, Nama_Ujian: d.Nama_Ujian || examName });
           openModal('modalGeneric');
         })
         .withFailureHandler(err => showToast('Error', err.message, 'danger'))
@@ -4096,10 +4169,27 @@
             statCard('bi-x-circle','icon-bg-coral', total-lulus, 'Tidak Lulus') +
             statCard('bi-graph-up','icon-bg-indigo', avg, 'Rata-rata Skor');
     
-          document.getElementById('globalReportTableBody').innerHTML = total ? res.data.map(h => `
-            <tr><td>${escapeHtml(h.Nama_Peserta)}</td><td>${escapeHtml(h.ID_Ujian)}</td><td>${Number(h.Skor_Listening) || 0}</td><td>${Number(h.Skor_Grammar) || 0}</td><td>${Number(h.Skor_Reading) || 0}</td>
-            <td><strong>${Number(h.Skor_Total) || 0}</strong></td><td>${h.Status_Lulus === 'Lulus' ? '<span class="badge-pill badge-success"><span class="dot"></span>LULUS</span>' : '<span class="badge-pill badge-danger"><span class="dot"></span>TIDAK LULUS</span>'}</td></tr>
-          `).join('') : `<tr><td colspan="7"><div class="empty-state"><i class="bi bi-clipboard-data"></i>Belum ada data hasil ujian.</div></td></tr>`;
+          document.getElementById('globalReportTableBody').innerHTML = total ? res.data.map(h => {
+            const cefrPill = h.Level_CEFR ? ` <span class="badge-pill badge-indigo" style="font-size:10px;padding:2px 7px;">${escapeHtml(h.Level_CEFR)}</span>` : '';
+            const lSub = h.Scaled_Listening ? `<div style="font-size:10.5px;color:var(--text-muted);">Konv: ${Number(h.Scaled_Listening)}</div>` : '';
+            const gSub = h.Scaled_Grammar ? `<div style="font-size:10.5px;color:var(--text-muted);">Konv: ${Number(h.Scaled_Grammar)}</div>` : '';
+            const rSub = h.Scaled_Reading ? `<div style="font-size:10.5px;color:var(--text-muted);">Konv: ${Number(h.Scaled_Reading)}</div>` : '';
+            return `
+            <tr>
+              <td><strong>${escapeHtml(h.Nama_Peserta)}</strong></td>
+              <td>${escapeHtml(h.Nama_Ujian || h.ID_Ujian)}</td>
+              <td>${Number(h.Skor_Listening) || 0}${lSub}</td>
+              <td>${Number(h.Skor_Grammar) || 0}${gSub}</td>
+              <td>${Number(h.Skor_Reading) || 0}${rSub}</td>
+              <td><strong>${Number(h.Skor_Total) || 0}</strong>${cefrPill}</td>
+              <td>${h.Status_Lulus === 'Lulus' ? '<span class="badge-pill badge-success"><span class="dot"></span>LULUS</span>' : '<span class="badge-pill badge-danger"><span class="dot"></span>TIDAK LULUS</span>'}</td>
+              <td style="text-align:right;">
+                <button class="btn-cbt btn-cbt-outline" style="padding:4px 10px;font-size:11.5px;" onclick="printCertificateFromCache('${escapeJsStr(h.ID_Hasil)}', 'global')">
+                  <i class="bi bi-award"></i> Sertifikat
+                </button>
+              </td>
+            </tr>`;
+          }).join('') : `<tr><td colspan="8"><div class="empty-state"><i class="bi bi-clipboard-data"></i>Belum ada data hasil ujian.</div></td></tr>`;
         })
         .withFailureHandler(err => showToast('Error', err.message, 'danger'))
         .getGlobalReport(filterUjian || null);
@@ -4108,6 +4198,360 @@
           if (!res) { showToast('Koneksi Terputus', 'Gagal terhubung ke Server CBT. Periksa koneksi internet Anda atau hubungi Administrator sistem.', 'danger'); return; }
         if (res.success) document.getElementById('reportExamFilter').innerHTML = '<option value="">Semua Ujian</option>' + res.data.map(u => `<option value="${escapeHtml(u.ID_Ujian)}">${escapeHtml(u.Nama_Ujian)}</option>`).join('');
       }).getAllExamsAdmin();
+    }
+
+    // ════════════════════════════════════════════════════════
+    // E-SERTIFIKAT & TRANSKRIP NILAI RESMI (A4 LANDSCAPE PDF)
+    // ════════════════════════════════════════════════════════
+    function getScoreSchemeDisplayName(code) {
+      if (code === 'single_section_100') return 'Mode Per-Seksi Tunggal (Skala 0–100)';
+      if (code === 'single_section_toefl') return 'Mode Per-Seksi Tunggal (Skala ETS 20–68)';
+      if (code === 'linear') return 'Skala Linear Institusi';
+      return 'Konversi Resmi ETS TOEFL ITP (310–677)';
+    }
+
+    function printCertificateFromCache(idHasil, source) {
+      const list = source === 'global' ? (window._globalReportCache || []) : (window._currentResultsCache || []);
+      const row = list.find(x => x.ID_Hasil === idHasil);
+      if (!row) { showToast('Info', 'Data hasil tidak ditemukan.', 'warning'); return; }
+      printOfficialCertificate(row);
+    }
+
+    function printLastParticipantCertificate() {
+      if (!window._lastParticipantCertData) {
+        showToast('Info', 'Dokumen sertifikat tidak tersedia untuk sesi ini.', 'warning');
+        return;
+      }
+      printOfficialCertificate(window._lastParticipantCertData);
+    }
+
+    function printOfficialCertificate(h) {
+      if (!h) return;
+      const s = appState.systemSettings || {};
+      const instName = s.institutionName || 'PUSAT LAYANAN BAHASA';
+      const directorName = s.directorName || 'Kepala Pusat Layanan Bahasa';
+      const directorNIP = s.directorNIP || '-';
+      const validityDays = Number(s.certValidityDays) || 730;
+      const testDate = h.Waktu_Selesai ? new Date(h.Waktu_Selesai) : new Date();
+      const validUntil = new Date(testDate.getTime() + validityDays * 86400000);
+      const fmtID = (dt) => dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+      const examName = h.Nama_Ujian || getExamNameById(h.ID_Ujian) || 'Ujian Kemahiran Kebahasaan';
+      const schemeText = getScoreSchemeDisplayName(h.Skema_Skor);
+      const serialNo = `CERT-${testDate.getFullYear()}-${String(h.ID_Hasil || 'CBT').replace(/[^A-Z0-9]/gi, '').slice(-8).toUpperCase()}`;
+      const verifyCode = h.verifyCode || serialNo;
+      const isPassed = h.Status_Lulus === 'Lulus';
+      const logoUrl = `${window.location.origin}/logo-instansi.jpg`;
+
+      const sectionRows = [
+        { label: 'Section 1 — Listening Comprehension', raw: Number(h.Skor_Listening) || 0, scaled: Number(h.Scaled_Listening) || 0 },
+        { label: 'Section 2 — Structure & Written Expression', raw: Number(h.Skor_Grammar) || 0, scaled: Number(h.Scaled_Grammar) || 0 },
+        { label: 'Section 3 — Reading Comprehension', raw: Number(h.Skor_Reading) || 0, scaled: Number(h.Scaled_Reading) || 0 }
+      ].filter((sec, _, arr) => {
+        // Pada mode per-seksi tunggal, hanya tampilkan seksi yang benar-benar diujikan (>0)
+        if (h.Skema_Skor === 'single_section_100' || h.Skema_Skor === 'single_section_toefl') {
+          const anyNonZero = arr.some(x => x.raw > 0 || x.scaled > 0);
+          return !anyNonZero || sec.raw > 0 || sec.scaled > 0;
+        }
+        return true;
+      });
+
+      const secRowsHtml = sectionRows.map(sec => `
+        <tr>
+          <td>${escapeHtml(sec.label)}</td>
+          <td style="text-align:center;">${sec.raw}</td>
+          <td style="text-align:center;font-weight:700;color:#0F766E;">${sec.scaled || sec.raw}</td>
+        </tr>`).join('');
+
+      const certHtml = `<!DOCTYPE html>
+<html lang="id"><head><meta charset="UTF-8">
+<title>E-Sertifikat &amp; Transkrip — ${escapeHtml(h.Nama_Peserta || 'Peserta')}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; font-family: 'Segoe UI', Arial, sans-serif; background: #F1F5F9; color: #0F172A; }
+  .toolbar { max-width: 1020px; margin: 0 auto 14px; display: flex; justify-content: flex-end; gap: 10px; }
+  .toolbar button { background: #0F766E; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px; }
+  .cert-sheet { max-width: 1020px; margin: 0 auto; background: #fff; padding: 28px 36px; border: 8px double #0F766E; border-radius: 8px; position: relative; box-shadow: 0 10px 30px rgba(15,23,42,0.10); }
+  .cert-inner { border: 1.5px solid #CBD5E1; padding: 26px 34px; border-radius: 4px; }
+  .cert-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #0F766E; padding-bottom: 14px; margin-bottom: 20px; }
+  .cert-brand { display: flex; align-items: center; gap: 14px; }
+  .cert-brand img { width: 62px; height: 62px; object-fit: contain; }
+  .cert-inst { font-size: 18px; font-weight: 800; color: #0F766E; letter-spacing: .04em; text-transform: uppercase; }
+  .cert-doc-sub { font-size: 11.5px; color: #475569; margin-top: 2px; }
+  .cert-serial { text-align: right; font-size: 11px; color: #475569; line-height: 1.5; }
+  .cert-serial code { font-weight: 700; color: #0F172A; background: #F1F5F9; padding: 2px 6px; border-radius: 4px; }
+  .cert-title { text-align: center; margin-bottom: 16px; }
+  .cert-title h1 { margin: 0; font-size: 24px; letter-spacing: .08em; color: #0F172A; text-transform: uppercase; }
+  .cert-title p { margin: 4px 0 0; font-size: 12.5px; color: #64748B; }
+  .cert-recipient { text-align: center; margin: 16px 0 20px; }
+  .cert-recipient .lbl { font-size: 12px; color: #64748B; text-transform: uppercase; letter-spacing: .06em; }
+  .cert-recipient .name { font-size: 28px; font-weight: 800; color: #0F766E; margin: 4px 0; border-bottom: 2px solid #F59E0B; display: inline-block; padding: 0 24px 4px; }
+  .cert-recipient .exam { font-size: 13px; color: #334155; margin-top: 6px; }
+  .cert-body-grid { display: grid; grid-template-columns: 1.55fr 0.95fr; gap: 22px; align-items: stretch; margin-top: 16px; }
+  .score-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .score-table th { background: #0F766E; color: #fff; padding: 9px 12px; text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; }
+  .score-table td { padding: 9px 12px; border-bottom: 1px solid #E2E8F0; }
+  .total-panel { background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 16px; text-align: center; display: flex; flex-direction: column; justify-content: center; }
+  .total-panel .t-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: #64748B; letter-spacing: .05em; }
+  .total-panel .t-val { font-size: 44px; font-weight: 800; color: #0F766E; line-height: 1.1; margin: 6px 0; }
+  .pill { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+  .pill-pass { background: #DCFCE7; color: #15803D; }
+  .pill-fail { background: #FEE2E2; color: #B91C1C; }
+  .pill-cefr { background: #E0E7FF; color: #3730A3; margin-left: 6px; }
+  .cert-footer { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 24px; padding-top: 14px; border-top: 1px dashed #CBD5E1; }
+  .verify-box { font-size: 11px; color: #475569; line-height: 1.55; max-width: 440px; }
+  .verify-code { display: inline-block; margin-top: 4px; font-family: monospace; font-size: 13px; font-weight: 700; color: #0F766E; background: #F0FDFA; border: 1px solid #99F6E4; padding: 3px 10px; border-radius: 6px; }
+  .sign-box { text-align: center; min-width: 240px; font-size: 12px; }
+  .sign-space { height: 52px; }
+  .sign-name { font-weight: 700; color: #0F172A; border-top: 1.5px solid #0F172A; padding-top: 4px; }
+  .sign-nip { font-size: 11px; color: #64748B; margin-top: 2px; }
+  @media print {
+    body { background: #fff; padding: 0; }
+    .toolbar { display: none; }
+    .cert-sheet { box-shadow: none; max-width: 100%; }
+  }
+</style></head><body>
+  <div class="toolbar">
+    <button onclick="window.print()">🖨️ Cetak / Simpan sebagai PDF</button>
+  </div>
+  <div class="cert-sheet">
+    <div class="cert-inner">
+      <div class="cert-header">
+        <div class="cert-brand">
+          <img src="${escapeHtml(logoUrl)}" alt="Logo Instansi" onerror="this.style.display='none'">
+          <div>
+            <div class="cert-inst">${escapeHtml(instName)}</div>
+            <div class="cert-doc-sub">Official Language Proficiency Score Report &amp; Certificate</div>
+          </div>
+        </div>
+        <div class="cert-serial">
+          No. Seri: <code>${escapeHtml(serialNo)}</code><br>
+          Tanggal Ujian: <strong>${escapeHtml(fmtID(testDate))}</strong><br>
+          Berlaku Hingga: <strong>${escapeHtml(fmtID(validUntil))}</strong>
+        </div>
+      </div>
+
+      <div class="cert-title">
+        <h1>${isPassed ? 'Certificate of Proficiency' : 'Official Score Transcript'}</h1>
+        <p>${escapeHtml(schemeText)}</p>
+      </div>
+
+      <div class="cert-recipient">
+        <div class="lbl">Diberikan Kepada / Awarded To</div>
+        <div class="name">${escapeHtml(h.Nama_Peserta || 'Peserta Ujian')}</div>
+        <div class="exam">Paket Ujian: <strong>${escapeHtml(examName)}</strong></div>
+      </div>
+
+      <div class="cert-body-grid">
+        <div>
+          <table class="score-table">
+            <thead>
+              <tr>
+                <th>Komponen Seksi</th>
+                <th style="text-align:center;">Benar (Raw)</th>
+                <th style="text-align:center;">Skor Konversi</th>
+              </tr>
+            </thead>
+            <tbody>${secRowsHtml}</tbody>
+          </table>
+        </div>
+        <div class="total-panel">
+          <div class="t-lbl">Total Skor Akhir</div>
+          <div class="t-val">${Number(h.Skor_Total) || 0}</div>
+          <div>
+            <span class="pill ${isPassed ? 'pill-pass' : 'pill-fail'}">${isPassed ? 'PASSED / LULUS' : escapeHtml(h.Status_Lulus || 'SELESAI')}</span>
+            ${h.Level_CEFR ? `<span class="pill pill-cefr">CEFR ${escapeHtml(h.Level_CEFR)}</span>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="cert-footer">
+        <div class="verify-box">
+          <strong>Otentisitas Dokumen Elektronik:</strong><br>
+          Transkrip nilai ini diterbitkan secara otomatis oleh sistem CBT Bahasa dan tercatat sah pada basis data institusi.<br>
+          Kode Verifikasi HMAC: <span class="verify-code">${escapeHtml(verifyCode)}</span>
+        </div>
+        <div class="sign-box">
+          <div>Kepala / Penanggung Jawab,</div>
+          <div class="sign-space"></div>
+          <div class="sign-name">${escapeHtml(directorName)}</div>
+          <div class="sign-nip">NIP/NIDN: ${escapeHtml(directorNIP)}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body></html>`;
+
+      const win = window.open('', '_blank');
+      if (!win) {
+        showToast('Popup Diblokir', 'Izinkan jendela pop-up browser untuk mencetak E-Sertifikat PDF.', 'warning');
+        return;
+      }
+      win.document.write(certHtml);
+      win.document.close();
+    }
+
+    // ════════════════════════════════════════════════════════
+    // LIVE PROCTORING MONITOR (PENGAWASAN UJIAN REAL-TIME)
+    // ════════════════════════════════════════════════════════
+    let _liveProctorTimer = null;
+
+    function stopLiveProctorAutoRefresh() {
+      if (_liveProctorTimer) {
+        clearInterval(_liveProctorTimer);
+        _liveProctorTimer = null;
+      }
+    }
+
+    function toggleLiveProctorAutoRefresh() {
+      stopLiveProctorAutoRefresh();
+      const cb = document.getElementById('liveAutoRefreshToggle');
+      if (cb && cb.checked) {
+        _liveProctorTimer = setInterval(() => {
+          const sec = document.getElementById('section-liveProctoring');
+          if (sec && sec.classList.contains('active')) {
+            loadLiveProctoring(true);
+          } else {
+            stopLiveProctorAutoRefresh();
+          }
+        }, 15000);
+      }
+    }
+
+    function initLiveProctoringPage() {
+      const fetchExamsFn = (appState.staff && appState.staff.role === 'admin')
+        ? () => gasRun.withSuccessHandler(populateLiveFilter).getAllExamsAdmin()
+        : () => gasRun.withSuccessHandler(populateLiveFilter).getExamsByLecturer(getExamOwnerId());
+
+      const populateLiveFilter = (res) => {
+        if (!res || !res.success) return;
+        const sel = document.getElementById('liveProctorExamFilter');
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = '<option value="">Semua Paket Ujian Aktif</option>' +
+          (res.data || []).map(u => `<option value="${escapeHtml(u.ID_Ujian)}">${escapeHtml(u.Nama_Ujian)}</option>`).join('');
+        sel.value = prev;
+      };
+
+      fetchExamsFn();
+      loadLiveProctoring();
+      toggleLiveProctorAutoRefresh();
+    }
+
+    function loadLiveProctoring(isSilent = false) {
+      const tbody = document.getElementById('liveProctorTableBody');
+      if (!tbody) return;
+      if (!isSilent) {
+        tbody.innerHTML = `<tr><td colspan="7"><div class="skeleton" style="height:44px;"></div></td></tr>`;
+      }
+      const filterExam = document.getElementById('liveProctorExamFilter')?.value || '';
+
+      gasRun
+        .withSuccessHandler(res => {
+          if (!res || !res.success) {
+            if (!isSilent) tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state" style="color:var(--danger);">${escapeHtml((res && res.message) || 'Gagal memuat sesi aktif.')}</div></td></tr>`;
+            return;
+          }
+          const list = res.data || [];
+          const totalActive = list.length;
+          const flaggedViolators = list.filter(x => x.cheatViolations > 0).length;
+          const overtimeCount = list.filter(x => x.isOvertime).length;
+          const avgPct = totalActive
+            ? Math.round(list.reduce((acc, x) => acc + (x.totalQuestions > 0 ? (x.answeredCount / x.totalQuestions) * 100 : 0), 0) / totalActive)
+            : 0;
+
+          const statWrap = document.getElementById('liveProctorStatCards');
+          if (statWrap) {
+            statWrap.innerHTML =
+              statCard('bi-broadcast-pin', 'icon-bg-teal', totalActive, 'Peserta Sedang Ujian') +
+              statCard('bi-check2-circle', 'icon-bg-indigo', avgPct + '%', 'Rata-rata Progres') +
+              statCard('bi-exclamation-triangle-fill', 'icon-bg-amber', flaggedViolators, 'Terindikasi Pelanggaran') +
+              statCard('bi-hourglass-bottom', 'icon-bg-coral', overtimeCount, 'Melewati Batas Waktu');
+          }
+
+          const updEl = document.getElementById('liveProctorLastUpdate');
+          if (updEl) {
+            updEl.innerHTML = `<i class="bi bi-clock"></i> Pembaruan terakhir: <strong>${new Date().toLocaleTimeString('id-ID')}</strong>`;
+          }
+
+          if (!list.length) {
+            tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state"><i class="bi bi-broadcast"></i>Tidak ada peserta yang sedang mengerjakan ujian saat ini.</div></td></tr>`;
+            return;
+          }
+
+          tbody.innerHTML = list.map(s => {
+            const pct = s.totalQuestions > 0 ? Math.min(100, Math.round((s.answeredCount / s.totalQuestions) * 100)) : 0;
+            const absSec = Math.abs(s.remainingSeconds || 0);
+            const mins = Math.floor(absSec / 60);
+            const secs = absSec % 60;
+            const timeLabel = s.isOvertime
+              ? `<span class="badge-pill badge-danger">Lewat +${mins}m</span>`
+              : `<span class="badge-pill ${mins < 10 ? 'badge-warning' : 'badge-success'}">${mins}m ${String(secs).padStart(2, '0')}d</span>`;
+
+            const vioBadge = s.cheatViolations > 0
+              ? `<span class="badge-pill badge-danger"><i class="bi bi-exclamation-octagon"></i> ${s.cheatViolations}x</span>`
+              : `<span class="badge-pill badge-success">Aman (0)</span>`;
+
+            const syncBadge = s.isOnline
+              ? `<span style="color:var(--success);font-weight:600;font-size:11.5px;"><i class="bi bi-circle-fill" style="font-size:8px;"></i> Online</span>`
+              : `<span style="color:var(--text-muted);font-size:11.5px;"><i class="bi bi-circle" style="font-size:8px;"></i> Idle</span>`;
+
+            return `
+              <tr>
+                <td>
+                  <strong>${escapeHtml(s.Nama_Peserta)}</strong>
+                  <div style="font-size:11px;color:var(--text-muted);"><code>${escapeHtml(s.Kode_Akses)}</code> · ${escapeHtml(s.Rombel)}</div>
+                </td>
+                <td style="font-size:12.5px;font-weight:500;">${escapeHtml(s.Nama_Ujian)}</td>
+                <td style="min-width:140px;">
+                  <div style="font-size:12px;font-weight:600;margin-bottom:4px;">${s.answeredCount} / ${s.totalQuestions} soal (${pct}%)</div>
+                  <div style="height:6px;background:var(--border-color);border-radius:999px;overflow:hidden;">
+                    <div style="width:${pct}%;height:100%;background:var(--primary);border-radius:999px;"></div>
+                  </div>
+                </td>
+                <td>${timeLabel}</td>
+                <td>${vioBadge}</td>
+                <td>
+                  ${syncBadge}
+                  <div style="font-size:10.5px;color:var(--text-muted);max-width:170px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escapeHtml(s.deviceInfo)}">${escapeHtml(s.deviceInfo || '-')}</div>
+                </td>
+                <td style="text-align:right;white-space:nowrap;">
+                  <button class="btn-icon-sm" style="color:#d97706;" title="Reset Kunci Perangkat (Izinkan Pindah PC)" onclick="resetDeviceFromLiveMonitor('${escapeJsStr(s.ID_Peserta)}','${escapeJsStr(s.Nama_Peserta)}')"><i class="bi bi-unlock"></i></button>
+                  <button class="btn-cbt btn-cbt-danger" style="padding:4px 10px;font-size:11.5px;margin-left:4px;" title="Selesaikan & Nilai Paksa dari Cloud Auto-Save" onclick="confirmForceSubmitSession('${escapeJsStr(s.ID_Hasil)}','${escapeJsStr(s.Nama_Peserta)}')">
+                    <i class="bi bi-stop-circle"></i> Paksa Submit
+                  </button>
+                </td>
+              </tr>`;
+          }).join('');
+        })
+        .withFailureHandler(err => {
+          if (!isSilent) tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state" style="color:var(--danger);">${escapeHtml(err.message)}</div></td></tr>`;
+        })
+        .getLiveProctoringSessions(filterExam || null);
+    }
+
+    function resetDeviceFromLiveMonitor(idPeserta, nama) {
+      if (!confirm(`Lepas kunci perangkat untuk "${nama}"?\n\nPeserta dapat login kembali di komputer lain dan seluruh progres jawabannya akan pulih otomatis dari Cloud.`)) return;
+      gasRun
+        .withSuccessHandler(res => {
+          if (!res) return;
+          showToast(res.success ? 'Kunci Perangkat Dilepas' : 'Gagal', res.message, res.success ? 'success' : 'danger');
+          loadLiveProctoring();
+        })
+        .withFailureHandler(err => showToast('Error', err.message, 'danger'))
+        .resetParticipantSession(idPeserta);
+    }
+
+    function confirmForceSubmitSession(idHasil, nama) {
+      if (!confirm(`Paksa selesaikan (Force Submit) ujian peserta "${nama}" sekarang?\n\nSeluruh jawaban terakhir yang tersimpan di Cloud Auto-Save akan dinilai resmi dan kode akses peserta akan dikunci.`)) return;
+      gasRun
+        .withSuccessHandler(res => {
+          if (!res) return;
+          showToast(res.success ? 'Force Submit Berhasil' : 'Gagal', res.message, res.success ? 'success' : 'danger');
+          if (res.success) loadLiveProctoring();
+        })
+        .withFailureHandler(err => showToast('Error', err.message, 'danger'))
+        .forceSubmitExamSession(idHasil);
     }
     
     // ════════════════════════════════════════════════════════

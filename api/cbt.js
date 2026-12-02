@@ -38,6 +38,8 @@ const ACTION_PERMISSIONS = {
   addSingleQuestion: 'DOSEN',
   getExamResultsForLecturer: 'DOSEN',
   getItemAnalysis: 'DOSEN',
+  getLiveProctoringSessions: 'DOSEN',
+  forceSubmitExamSession: 'DOSEN',
 
   // Bank Soal
   getBankSoalList: 'DOSEN',

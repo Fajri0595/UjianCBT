@@ -212,13 +212,19 @@ async function ensureSchema() {
       CREATE INDEX IF NOT EXISTS idx_hasil_peserta_ujian ON hasil_ujian ("ID_Peserta", "ID_Ujian");
       CREATE INDEX IF NOT EXISTS idx_bank_soal_sesi ON bank_soal ("Sesi", "Topik");
 
-      -- Kolom Proteksi Sesi Tunggal, Cloud Auto-Save & Anti-Curang
+      -- Kolom Proteksi Sesi Tunggal, Cloud Auto-Save, Anti-Curang & Skoring Profesional (Tahap 3)
       ALTER TABLE peserta ADD COLUMN IF NOT EXISTS "Active_Token" TEXT;
       ALTER TABLE peserta ADD COLUMN IF NOT EXISTS "Device_Info" TEXT;
       ALTER TABLE ujian ADD COLUMN IF NOT EXISTS "Acak_Soal" BOOLEAN DEFAULT TRUE;
+      ALTER TABLE ujian ADD COLUMN IF NOT EXISTS "Skema_Skor" VARCHAR(40) DEFAULT 'default';
       ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "State_Meta_JSON" TEXT DEFAULT '{}';
       ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "Jumlah_Pelanggaran" INT DEFAULT 0;
       ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "Terakhir_Sinkron" TIMESTAMPTZ;
+      ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "Scaled_Listening" INT DEFAULT 0;
+      ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "Scaled_Grammar" INT DEFAULT 0;
+      ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "Scaled_Reading" INT DEFAULT 0;
+      ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "Skema_Skor" VARCHAR(40) DEFAULT '';
+      ALTER TABLE hasil_ujian ADD COLUMN IF NOT EXISTS "Level_CEFR" VARCHAR(20) DEFAULT '';
 
       -- Migrasi Keamanan Login Hybrid Staf (Google OAuth + Email & PIN 6 Digit + Anti Brute-Force)
       ALTER TABLE dosen ADD COLUMN IF NOT EXISTS "Email" VARCHAR(200);

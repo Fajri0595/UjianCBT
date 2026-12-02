@@ -16,7 +16,7 @@ const {
   hashPin,
   verifyPin
 } = require('../auth');
-const { createResponse, logActivity } = require('./common');
+const { createResponse, logActivity, generateCertificateCode } = require('./common');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PIN_PATTERN = /^\d{6}$/;
@@ -757,16 +757,24 @@ async function resetParticipantSession(idPeserta) {
 
 async function getParticipantResultDetail(idPeserta) {
   const res = await query(
-    `SELECT "ID_Hasil", "ID_Peserta", "Nama_Peserta", "ID_Ujian", "Skor_Listening", "Skor_Grammar", "Skor_Reading", "Skor_Total", "Status_Lulus", "Waktu_Mulai", "Waktu_Selesai", "Status"
-     FROM hasil_ujian
-     WHERE "ID_Peserta" = $1 AND "Status" = 'Selesai'
-     ORDER BY "Waktu_Selesai" DESC LIMIT 1`,
+    `SELECT h."ID_Hasil", h."ID_Peserta", h."Nama_Peserta", h."ID_Ujian",
+            h."Skor_Listening", h."Skor_Grammar", h."Skor_Reading",
+            h."Scaled_Listening", h."Scaled_Grammar", h."Scaled_Reading",
+            h."Skor_Total", h."Skema_Skor", h."Level_CEFR", h."Jumlah_Pelanggaran",
+            h."Status_Lulus", h."Waktu_Mulai", h."Waktu_Selesai", h."Status",
+            u."Nama_Ujian", u."Passing_Score"
+     FROM hasil_ujian h
+     LEFT JOIN ujian u ON u."ID_Ujian" = h."ID_Ujian"
+     WHERE h."ID_Peserta" = $1 AND h."Status" = 'Selesai'
+     ORDER BY h."Waktu_Selesai" DESC LIMIT 1`,
     [idPeserta]
   );
   if (!res.rows.length) {
     return createResponse(false, null, 'Belum ada data hasil ujian yang terselesaikan untuk peserta ini.');
   }
-  return createResponse(true, res.rows[0], 'OK');
+  const row = res.rows[0];
+  row.verifyCode = generateCertificateCode(row.ID_Hasil, row.ID_Peserta, row.Skor_Total);
+  return createResponse(true, row, 'OK');
 }
 
 async function importParticipantsBatch(idUjian, participantsArray, defaultPrefix) {

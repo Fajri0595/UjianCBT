@@ -352,16 +352,20 @@
           <h2 data-i18n="hExamCompleted">Exam Completed!</h2>
           <p style="color:var(--text-muted);font-size:13.5px;">Data jawaban Anda telah tersimpan permanen di basis data institusi.</p>
           <div class="card-cbt" style="margin-top:18px;background:var(--bg-canvas);">
-            <div style="font-size:11.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;" data-i18n="lblTotalScore">Total Nilai Konversi (TOEFL Score)</div>
+            <div style="font-size:11.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;" id="finalScoreSchemeLabel" data-i18n="lblTotalScore">Total Nilai Konversi (TOEFL Score)</div>
             <div style="font-family:'Poppins';font-size:48px;font-weight:700;color:var(--primary);" id="finalScoreDisplay">-</div>
             <div id="passStatusBadge" style="margin:10px 0;"></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:14px;">
+            <div id="cefrLevelBadge" style="margin:4px 0 8px;"></div>
+            <div id="scoreBreakdownGrid" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:14px;">
               <div class="card-cbt" style="padding:12px;"><div style="font-size:11px;color:var(--text-muted);">Listening</div><div style="font-weight:700;" id="scoreListeningBox">-</div></div>
               <div class="card-cbt" style="padding:12px;"><div style="font-size:11px;color:var(--text-muted);">Structure</div><div style="font-weight:700;" id="scoreGrammarBox">-</div></div>
               <div class="card-cbt" style="padding:12px;"><div style="font-size:11px;color:var(--text-muted);">Reading</div><div style="font-weight:700;" id="scoreReadingBox">-</div></div>
             </div>
           </div>
           <p style="font-size:11.5px;color:var(--text-muted);margin-top:14px;">Sesuai regulasi akademik, kunci jawaban tidak dipublikasikan ke peserta.</p>
+          <button type="button" id="btnPrintParticipantCert" class="btn-cbt btn-cbt-outline" style="width:100%;justify-content:center;margin-top:10px;padding:11px;display:none;" onclick="printLastParticipantCertificate()">
+            <i class="bi bi-award-fill"></i> Cetak E-Sertifikat / Transkrip Nilai Resmi (PDF)
+          </button>
           <button class="btn-cbt btn-cbt-primary" style="width:100%;justify-content:center;margin-top:10px;padding:12px;" onclick="logoutParticipant()"><span data-i18n="btnBackToStart">Kembali ke Awal</span></button>
         </div>
       </div>
@@ -456,7 +460,18 @@
           </div>
         </div>
         <div class="form-section-card">
-          <div class="fs-title"><i class="bi bi-clock-history"></i> Durasi, Kelulusan &amp; Jadwal</div>
+          <div class="fs-title"><i class="bi bi-clock-history"></i> Durasi, Skema Penilaian &amp; Jadwal</div>
+          <div style="margin-bottom:14px;">
+            <label class="field-label" for="examSkemaSkor">Skema Penilaian Paket Ujian Ini</label>
+            <select id="examSkemaSkor" class="input-cbt" onchange="handleExamSchemeChange(this.value)">
+              <option value="default">Ikuti Pengaturan Sistem Default</option>
+              <option value="toefl_itp">Konversi Resmi ETS TOEFL ITP (Skala 310–677)</option>
+              <option value="single_section_100">Mode Per-Seksi Tunggal — Nilai Persentase (Skala 0–100)</option>
+              <option value="single_section_toefl">Mode Per-Seksi Tunggal — Skala Konversi ETS (20–68)</option>
+              <option value="linear">Skala Linear Fleksibel (Min–Max Pengaturan Sistem)</option>
+            </select>
+            <div class="field-help">Pilih <strong>Konversi Resmi ETS TOEFL ITP</strong> untuk tes penuh 3 seksi, atau <strong>Mode Per-Seksi Tunggal</strong> untuk ujian/latihan 1 seksi saja.</div>
+          </div>
           <div class="form-grid-2">
             <div><label class="field-label">Durasi Pengerjaan (menit) *</label><input type="number" id="examDurasi" class="input-cbt" required value="115" min="5" max="600"></div>
             <div><label class="field-label">Passing Score *</label><input type="number" id="examPassing" class="input-cbt" required value="500" min="0" max="1000"></div>
@@ -670,7 +685,7 @@
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:16px;margin-bottom:20px;" id="dosenResultStatCards"></div>
       <div class="table-wrap"><table class="table-cbt">
-        <thead><tr><th>Peserta</th><th>Listening</th><th>Structure</th><th>Reading</th><th>Total Skor</th><th>Status</th></tr></thead>
+        <thead><tr><th>Peserta</th><th>Listening</th><th>Structure</th><th>Reading</th><th>Total &amp; CEFR</th><th>Status</th><th style="text-align:right;">Dokumen</th></tr></thead>
         <tbody id="dosenResultsTableBody"></tbody>
       </table></div>
     </section>
@@ -882,6 +897,47 @@
       </table></div>
     </section>
 
+    <!-- ══ DOSEN/ADMIN: Live Proctoring Monitor ══ -->
+    <section id="section-liveProctoring" class="content-section app-content">
+      <div class="page-header">
+        <div>
+          <h2><i class="bi bi-broadcast-pin" style="color:var(--primary);"></i> Live Proctoring Monitor</h2>
+          <p>Pantau peserta yang sedang mengerjakan ujian secara real-time, termasuk progres jawaban, sisa waktu, dan pelanggaran integritas.</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-secondary);background:var(--bg-card);border:1px solid var(--border-color);padding:7px 12px;border-radius:var(--radius-btn);cursor:pointer;">
+            <input type="checkbox" id="liveAutoRefreshToggle" checked onchange="toggleLiveProctorAutoRefresh()" style="accent-color:var(--primary);">
+            <span>Auto-Refresh (15d)</span>
+          </label>
+          <button class="btn-cbt btn-cbt-primary" onclick="loadLiveProctoring()"><i class="bi bi-arrow-clockwise"></i> Segarkan</button>
+        </div>
+      </div>
+
+      <div class="filter-bar" style="justify-content:space-between;align-items:center;">
+        <select id="liveProctorExamFilter" class="input-cbt" style="max-width:360px;" onchange="loadLiveProctoring()">
+          <option value="">Semua Paket Ujian Aktif</option>
+        </select>
+        <span id="liveProctorLastUpdate" style="font-size:12px;color:var(--text-muted);">Menunggu pembaruan...</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:16px;margin-bottom:20px;" id="liveProctorStatCards"></div>
+
+      <div class="table-wrap"><table class="table-cbt">
+        <thead>
+          <tr>
+            <th>Peserta &amp; Rombel</th>
+            <th>Paket Ujian</th>
+            <th>Progres Jawaban</th>
+            <th>Sisa Waktu</th>
+            <th>Pelanggaran</th>
+            <th>Sinkron &amp; Perangkat</th>
+            <th style="text-align:right;">Aksi Pengawas</th>
+          </tr>
+        </thead>
+        <tbody id="liveProctorTableBody"></tbody>
+      </table></div>
+    </section>
+
     <!-- ══ ADMIN: Reports ══ -->
     <section id="section-reports" class="content-section app-content">
       <div class="page-header"><div><h2 data-i18n="hReports">Laporan Hasil & Rekapitulasi Global</h2><p data-i18n="pReports">Ekspor rekapan nilai terstandar institusi.</p></div>
@@ -892,7 +948,7 @@
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:16px;margin-bottom:20px;" id="reportStatCards"></div>
       <div class="table-wrap"><table class="table-cbt">
-        <thead><tr><th>Peserta</th><th>Ujian</th><th>Listening</th><th>Structure</th><th>Reading</th><th>Total</th><th>Status</th></tr></thead>
+        <thead><tr><th>Peserta</th><th>Ujian</th><th>Listening</th><th>Structure</th><th>Reading</th><th>Total &amp; CEFR</th><th>Status</th><th style="text-align:right;">Dokumen</th></tr></thead>
         <tbody id="globalReportTableBody"></tbody>
       </table></div>
     </section>
@@ -918,9 +974,10 @@
             <div>
               <label class="field-label">Mode Konversi Skor</label>
               <select id="settingScoringMode" class="input-cbt">
-                <option value="toefl_itp">TOEFL ITP Baku (Tabel 20-68 per Sesi → Total 310-677)</option>
-                <option value="linear">Skala Linear Fleksibel (Rentang Min - Max)</option>
-                <option value="cefr">Prediksi Kemahiran CEFR (A1 s.d. C2)</option>
+                <option value="toefl_itp">Konversi Resmi ETS TOEFL ITP (Tabel 20–68 → Total 310–677)</option>
+                <option value="single_section_100">Mode Per-Seksi Tunggal — Nilai Persentase (0–100)</option>
+                <option value="single_section_toefl">Mode Per-Seksi Tunggal — Skala ETS TOEFL (20–68)</option>
+                <option value="linear">Skala Linear Fleksibel (Rentang Min – Max)</option>
               </select>
             </div>
             <div>

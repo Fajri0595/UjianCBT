@@ -14,7 +14,8 @@ const {
 const {
   createResponse,
   logActivity,
-  calculateToeflSectionScaled
+  calculateExamScore,
+  generateCertificateCode
 } = require('./common');
 
 async function assertExamOwnership(idUjian) {
@@ -362,6 +363,62 @@ async function recordExamViolation(idUjian, reason, clientCount) {
   return createResponse(true, { cheatViolations: updatedCount }, 'Pelanggaran tercatat di server.');
 }
 
+/**
+ * Helper Penilaian Terpusat — dipakai oleh Submit Final Peserta maupun Force Submit Pengawas
+ */
+async function gradeAnswersForExam(idPeserta, ujian, jawabanObj) {
+  const soalRes = await query('SELECT * FROM soal WHERE "ID_Ujian" = $1', [ujian.ID_Ujian]);
+  const isShuffleOption = ujian.Acak_Jawaban === true || ujian.Acak_Jawaban === 'true' || ujian.Acak_Jawaban === 1;
+
+  const skorSesi = { Listening: 0, Grammar: 0, Reading: 0 };
+  const maxSesi = { Listening: 0, Grammar: 0, Reading: 0 };
+
+  soalRes.rows.forEach((s) => {
+    const poin = Number(s.Poin) || 1;
+    const sesiRaw = String(s.Sesi || '').trim();
+    const sesiKey = ['Grammar-Structure', 'Grammar', 'Structure'].includes(sesiRaw)
+      ? 'Grammar'
+      : sesiRaw === 'Reading'
+      ? 'Reading'
+      : 'Listening';
+    maxSesi[sesiKey] += poin;
+
+    let jwb = jawabanObj ? jawabanObj[s.ID_Soal] : null;
+    if (jwb && isShuffleOption) {
+      const perm = getDeterministicOptionPermutation(idPeserta + '_' + s.ID_Soal);
+      const chosenIdx = ['A', 'B', 'C', 'D'].indexOf(String(jwb).toUpperCase());
+      if (chosenIdx > -1) {
+        jwb = perm[chosenIdx];
+      }
+    }
+
+    if (jwb && String(jwb).toUpperCase() === String(s.Jawaban_Benar).toUpperCase()) {
+      skorSesi[sesiKey] += poin;
+    }
+  });
+
+  const settingsRows = await query('SELECT * FROM pengaturan_sistem');
+  const settingsMap = {};
+  settingsRows.rows.forEach((r) => (settingsMap[r.Key] = r.Value));
+
+  const examScheme = ujian.Skema_Skor && ujian.Skema_Skor !== 'default'
+    ? ujian.Skema_Skor
+    : (settingsMap.scoringMode || 'toefl_itp');
+
+  const scoreInfo = calculateExamScore(skorSesi, maxSesi, examScheme, settingsMap);
+  const passingScore = Number(ujian.Passing_Score) || (scoreInfo.effectiveMode === 'single_section_100' ? 70 : scoreInfo.effectiveMode === 'single_section_toefl' ? 50 : 500);
+  const statusLulus = scoreInfo.skorTotal >= passingScore ? 'Lulus' : 'Tidak Lulus';
+
+  return {
+    skorSesi,
+    maxSesi,
+    scoreInfo,
+    passingScore,
+    statusLulus,
+    settingsMap
+  };
+}
+
 async function submitExamAnswers(idPeserta, namaPeserta, idUjian, jawabanObj, waktuMulaiISO) {
   const auth = getAuthContext();
   if (!auth || auth.role !== 'peserta') {
@@ -408,11 +465,11 @@ async function submitExamAnswers(idPeserta, namaPeserta, idUjian, jawabanObj, wa
   // ── PROTEKSI 3: Strict Server-Side Hard Cutoff ──
   if (melebihiBatasToleransi) {
     const elapsedMenit = Math.round(elapsedMs / 60000);
-    // Catat diskualifikasi ke database hasil_ujian
     if (inProgress) {
       await query(
         `UPDATE hasil_ujian
          SET "Nama_Peserta" = $1, "Jawaban_JSON" = $2, "Skor_Listening" = 0, "Skor_Grammar" = 0, "Skor_Reading" = 0,
+             "Scaled_Listening" = 0, "Scaled_Grammar" = 0, "Scaled_Reading" = 0,
              "Skor_Total" = 0, "Status_Lulus" = 'Didiskualifikasi (Waktu Kedaluwarsa)', "Waktu_Selesai" = NOW(), "Status" = 'Selesai'
          WHERE "ID_Hasil" = $3`,
         [namaPeserta, JSON.stringify(jawabanObj || {}), inProgress.ID_Hasil]
@@ -426,7 +483,6 @@ async function submitExamAnswers(idPeserta, namaPeserta, idUjian, jawabanObj, wa
       );
     }
 
-    // Kunci kode akses & bersihkan token perangkat aktif
     await query(`UPDATE peserta SET "Status_Kode" = 'Used', "Active_Token" = NULL WHERE "ID_Peserta" = $1`, [idPeserta]);
 
     await logActivity(
@@ -448,87 +504,92 @@ async function submitExamAnswers(idPeserta, namaPeserta, idUjian, jawabanObj, wa
     );
   }
 
-  const soalRes = await query('SELECT * FROM soal WHERE "ID_Ujian" = $1', [idUjian]);
-  const isShuffleOption = ujian.Acak_Jawaban === true || ujian.Acak_Jawaban === 'true' || ujian.Acak_Jawaban === 1;
+  const { skorSesi, maxSesi, scoreInfo, passingScore, statusLulus, settingsMap } = await gradeAnswersForExam(
+    idPeserta,
+    ujian,
+    jawabanObj
+  );
+  const {
+    skorTotal,
+    skalaMax,
+    scaledListening,
+    scaledGrammar,
+    scaledReading,
+    effectiveMode,
+    modeLabel,
+    cefrLevel
+  } = scoreInfo;
 
-  const skorSesi = { Listening: 0, Grammar: 0, Reading: 0 };
-  const maxSesi = { Listening: 0, Grammar: 0, Reading: 0 };
-
-  soalRes.rows.forEach((s) => {
-    const poin = Number(s.Poin) || 1;
-    const sesiRaw = String(s.Sesi || '').trim();
-    const sesiKey = ['Grammar-Structure', 'Grammar', 'Structure'].includes(sesiRaw)
-      ? 'Grammar'
-      : sesiRaw === 'Reading'
-      ? 'Reading'
-      : 'Listening';
-    maxSesi[sesiKey] += poin;
-
-    let jwb = jawabanObj ? jawabanObj[s.ID_Soal] : null;
-    if (jwb && isShuffleOption) {
-      const perm = getDeterministicOptionPermutation(idPeserta + '_' + s.ID_Soal);
-      const chosenIdx = ['A', 'B', 'C', 'D'].indexOf(String(jwb).toUpperCase());
-      if (chosenIdx > -1) {
-        jwb = perm[chosenIdx];
-      }
-    }
-
-    if (jwb && String(jwb).toUpperCase() === String(s.Jawaban_Benar).toUpperCase()) {
-      skorSesi[sesiKey] += poin;
-    }
-  });
-
-  const scaledListening = calculateToeflSectionScaled(skorSesi.Listening, maxSesi.Listening, 'Listening');
-  const scaledGrammar = calculateToeflSectionScaled(skorSesi.Grammar, maxSesi.Grammar, 'Grammar');
-  const scaledReading = calculateToeflSectionScaled(skorSesi.Reading, maxSesi.Reading, 'Reading');
-  let skorTotal = Math.round(((scaledListening + scaledGrammar + scaledReading) * 10) / 3);
-
-  const settingsRows = await query('SELECT * FROM pengaturan_sistem');
-  const settingsMap = {};
-  settingsRows.rows.forEach((r) => (settingsMap[r.Key] = r.Value));
-  const skalaMin = Number(settingsMap.skalaMin) || 310;
-  const skalaMax = Number(settingsMap.skalaMax) || 677;
-
-  if (skalaMin !== 310 || skalaMax !== 677) {
-    const norm = (skorTotal - 310) / (677 - 310);
-    skorTotal = Math.round(skalaMin + norm * (skalaMax - skalaMin));
-  }
-
-  const passingScore = Number(ujian.Passing_Score) || 500;
-  const statusLulus = skorTotal >= passingScore ? 'Lulus' : 'Tidak Lulus';
+  let finalIdHasil;
+  const waktuSelesaiISO = now.toISOString();
 
   if (inProgress) {
+    finalIdHasil = inProgress.ID_Hasil;
     await query(
       `UPDATE hasil_ujian
-       SET "Nama_Peserta" = $1, "Jawaban_JSON" = $2, "Skor_Listening" = $3, "Skor_Grammar" = $4, "Skor_Reading" = $5,
-           "Skor_Total" = $6, "Status_Lulus" = $7, "Waktu_Selesai" = NOW(), "Status" = 'Selesai'
-       WHERE "ID_Hasil" = $8`,
-      [namaPeserta, JSON.stringify(jawabanObj || {}), skorSesi.Listening, skorSesi.Grammar, skorSesi.Reading, skorTotal, statusLulus, inProgress.ID_Hasil]
+       SET "Nama_Peserta" = $1, "Jawaban_JSON" = $2,
+           "Skor_Listening" = $3, "Skor_Grammar" = $4, "Skor_Reading" = $5,
+           "Scaled_Listening" = $6, "Scaled_Grammar" = $7, "Scaled_Reading" = $8,
+           "Skor_Total" = $9, "Skema_Skor" = $10, "Level_CEFR" = $11,
+           "Status_Lulus" = $12, "Waktu_Selesai" = NOW(), "Status" = 'Selesai'
+       WHERE "ID_Hasil" = $13`,
+      [
+        namaPeserta,
+        JSON.stringify(jawabanObj || {}),
+        skorSesi.Listening,
+        skorSesi.Grammar,
+        skorSesi.Reading,
+        scaledListening,
+        scaledGrammar,
+        scaledReading,
+        skorTotal,
+        effectiveMode,
+        cefrLevel,
+        statusLulus,
+        inProgress.ID_Hasil
+      ]
     );
   } else {
-    const idHasil = generateId('HSL');
+    finalIdHasil = generateId('HSL');
     await query(
-      `INSERT INTO hasil_ujian ("ID_Hasil", "ID_Peserta", "Nama_Peserta", "ID_Ujian", "Jawaban_JSON", "Skor_Listening", "Skor_Grammar", "Skor_Reading", "Skor_Total", "Status_Lulus", "Waktu_Mulai", "Waktu_Selesai", "Status")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), 'Selesai')`,
-      [idHasil, idPeserta, namaPeserta, idUjian, JSON.stringify(jawabanObj || {}), skorSesi.Listening, skorSesi.Grammar, skorSesi.Reading, skorTotal, statusLulus, waktuMulaiOtentik]
+      `INSERT INTO hasil_ujian ("ID_Hasil", "ID_Peserta", "Nama_Peserta", "ID_Ujian", "Jawaban_JSON", "Skor_Listening", "Skor_Grammar", "Skor_Reading", "Scaled_Listening", "Scaled_Grammar", "Scaled_Reading", "Skor_Total", "Skema_Skor", "Level_CEFR", "Status_Lulus", "Waktu_Mulai", "Waktu_Selesai", "Status")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), 'Selesai')`,
+      [
+        finalIdHasil,
+        idPeserta,
+        namaPeserta,
+        idUjian,
+        JSON.stringify(jawabanObj || {}),
+        skorSesi.Listening,
+        skorSesi.Grammar,
+        skorSesi.Reading,
+        scaledListening,
+        scaledGrammar,
+        scaledReading,
+        skorTotal,
+        effectiveMode,
+        cefrLevel,
+        statusLulus,
+        waktuMulaiOtentik
+      ]
     );
   }
 
-  // Tandai kode akses terpakai & bebaskan kunci perangkat
   await query(`UPDATE peserta SET "Status_Kode" = 'Used', "Active_Token" = NULL WHERE "ID_Peserta" = $1`, [idPeserta]);
 
   await logActivity(
     'Peserta',
     namaPeserta,
     'Submit Final',
-    `${idUjian} — Skor Total: ${skorTotal} (L:${scaledListening}, G:${scaledGrammar}, R:${scaledReading})${
+    `${idUjian} [${effectiveMode}] — Skor Total: ${skorTotal}/${skalaMax} (${cefrLevel}) (L:${scaledListening}, S:${scaledGrammar}, R:${scaledReading})${
       elapsedMs > durasiMs ? ' — (Diterima dalam grace period toleransi)' : ''
     }`
   );
 
-  // Penegakan Kebijakan Privasi Skor langsung di Sisi Server (mencegah bocor via DevTools Network)
+  // Penegakan Kebijakan Privasi Skor langsung di Sisi Server
   const isScoreHeld = String(settingsMap.releaseScore || 'instant') === 'held';
   const isBreakdownHidden = String(settingsMap.showSectionBreakdown || '1') === '0';
+  const verifyCode = generateCertificateCode(finalIdHasil, idPeserta, skorTotal);
 
   if (isScoreHeld) {
     return createResponse(
@@ -547,8 +608,16 @@ async function submitExamAnswers(idPeserta, namaPeserta, idUjian, jawabanObj, wa
       {
         scoreHeld: false,
         sectionHidden: true,
+        idHasil: finalIdHasil,
+        verifyCode,
+        namaPeserta,
+        namaUjian: ujian.Nama_Ujian || idUjian,
+        waktuSelesai: waktuSelesaiISO,
         skorTotal,
         statusLulus,
+        skemaSkor: effectiveMode,
+        modeLabel,
+        cefrLevel,
         passingScore,
         skalaMax
       },
@@ -561,8 +630,16 @@ async function submitExamAnswers(idPeserta, namaPeserta, idUjian, jawabanObj, wa
     {
       scoreHeld: false,
       sectionHidden: false,
+      idHasil: finalIdHasil,
+      verifyCode,
+      namaPeserta,
+      namaUjian: ujian.Nama_Ujian || idUjian,
+      waktuSelesai: waktuSelesaiISO,
       skorTotal,
       statusLulus,
+      skemaSkor: effectiveMode,
+      modeLabel,
+      cefrLevel,
       skorListening: skorSesi.Listening,
       skorGrammar: skorSesi.Grammar,
       skorReading: skorSesi.Reading,
@@ -627,10 +704,11 @@ async function createExam(examObj) {
   examObj.ID_Ujian = generateId('UJN');
   examObj.Kode_Ujian = examObj.ID_Ujian;
   examObj.Status = examObj.Status || 'Draft';
+  examObj.Skema_Skor = examObj.Skema_Skor || 'default';
 
   await query(
-    `INSERT INTO ujian ("ID_Ujian", "Kode_Ujian", "Nama_Ujian", "Deskripsi", "ID_Dosen_Pembuat", "Durasi_Menit", "Passing_Score", "Tanggal_Buka", "Tanggal_Tutup", "Status", "Acak_Jawaban", "Kunci_Setelah_Submit", "Acak_Soal")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    `INSERT INTO ujian ("ID_Ujian", "Kode_Ujian", "Nama_Ujian", "Deskripsi", "ID_Dosen_Pembuat", "Durasi_Menit", "Passing_Score", "Tanggal_Buka", "Tanggal_Tutup", "Status", "Acak_Jawaban", "Kunci_Setelah_Submit", "Acak_Soal", "Skema_Skor")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
       examObj.ID_Ujian,
       examObj.Kode_Ujian,
@@ -644,7 +722,8 @@ async function createExam(examObj) {
       examObj.Status,
       Boolean(examObj.Acak_Jawaban),
       examObj.Kunci_Setelah_Submit !== undefined ? Boolean(examObj.Kunci_Setelah_Submit) : true,
-      examObj.Acak_Soal !== undefined ? Boolean(examObj.Acak_Soal) : true
+      examObj.Acak_Soal !== undefined ? Boolean(examObj.Acak_Soal) : true,
+      examObj.Skema_Skor
     ]
   );
 
@@ -672,8 +751,9 @@ async function updateExam(examObj) {
          "Acak_Jawaban" = COALESCE($8, "Acak_Jawaban"),
          "Kunci_Setelah_Submit" = COALESCE($9, "Kunci_Setelah_Submit"),
          "Acak_Soal" = COALESCE($10, "Acak_Soal"),
-         "ID_Dosen_Pembuat" = COALESCE($11, "ID_Dosen_Pembuat")
-     WHERE "ID_Ujian" = $12`,
+         "ID_Dosen_Pembuat" = COALESCE($11, "ID_Dosen_Pembuat"),
+         "Skema_Skor" = COALESCE($12, "Skema_Skor")
+     WHERE "ID_Ujian" = $13`,
     [
       examObj.Nama_Ujian,
       examObj.Deskripsi,
@@ -686,6 +766,7 @@ async function updateExam(examObj) {
       examObj.Kunci_Setelah_Submit !== undefined ? Boolean(examObj.Kunci_Setelah_Submit) : null,
       examObj.Acak_Soal !== undefined ? Boolean(examObj.Acak_Soal) : null,
       canReassign ? examObj.ID_Dosen_Pembuat : null,
+      examObj.Skema_Skor || null,
       examObj.ID_Ujian
     ]
   );
@@ -878,13 +959,171 @@ async function getExamResultsForLecturer(idUjian) {
   if (ownErr) return createResponse(false, null, ownErr);
 
   const { rows } = await query(
-    `SELECT "ID_Hasil", "ID_Peserta", "Nama_Peserta", "ID_Ujian", "Skor_Listening", "Skor_Grammar", "Skor_Reading", "Skor_Total", "Status_Lulus", "Waktu_Mulai", "Waktu_Selesai", "Status"
-     FROM hasil_ujian
-     WHERE "ID_Ujian" = $1 AND "Status" = 'Selesai'
-     ORDER BY "Skor_Total" DESC`,
+    `SELECT h."ID_Hasil", h."ID_Peserta", h."Nama_Peserta", h."ID_Ujian",
+            h."Skor_Listening", h."Skor_Grammar", h."Skor_Reading",
+            h."Scaled_Listening", h."Scaled_Grammar", h."Scaled_Reading",
+            h."Skor_Total", h."Skema_Skor", h."Level_CEFR", h."Jumlah_Pelanggaran",
+            h."Status_Lulus", h."Waktu_Mulai", h."Waktu_Selesai", h."Status",
+            u."Nama_Ujian", u."Passing_Score"
+     FROM hasil_ujian h
+     LEFT JOIN ujian u ON u."ID_Ujian" = h."ID_Ujian"
+     WHERE h."ID_Ujian" = $1 AND h."Status" = 'Selesai'
+     ORDER BY h."Skor_Total" DESC`,
     [idUjian]
   );
-  return createResponse(true, rows, 'OK');
+  const enriched = rows.map((r) => ({
+    ...r,
+    verifyCode: generateCertificateCode(r.ID_Hasil, r.ID_Peserta, r.Skor_Total)
+  }));
+  return createResponse(true, enriched, 'OK');
+}
+
+/**
+ * Live Proctoring Monitor: Pantau sesi peserta yang sedang aktif mengerjakan secara real-time
+ */
+async function getLiveProctoringSessions(filterExamId) {
+  const auth = getAuthContext();
+  const isDosen = auth && auth.role === 'dosen';
+
+  let sql = `
+    SELECT h."ID_Hasil", h."ID_Peserta", h."Nama_Peserta", h."ID_Ujian",
+           h."Jawaban_JSON", h."Jumlah_Pelanggaran", h."Waktu_Mulai", h."Terakhir_Sinkron",
+           p."Kode_Akses", p."Rombel", p."Active_Token", p."Device_Info",
+           u."Nama_Ujian", u."Durasi_Menit", u."ID_Dosen_Pembuat"
+    FROM hasil_ujian h
+    LEFT JOIN peserta p ON p."ID_Peserta" = h."ID_Peserta"
+    LEFT JOIN ujian u ON u."ID_Ujian" = h."ID_Ujian"
+    WHERE h."Status" = 'Sedang Berjalan'`;
+  const params = [];
+
+  if (isDosen) {
+    params.push(auth.userId);
+    sql += ` AND u."ID_Dosen_Pembuat" = $${params.length}`;
+  }
+  if (filterExamId) {
+    params.push(filterExamId);
+    sql += ` AND h."ID_Ujian" = $${params.length}`;
+  }
+  sql += ` ORDER BY h."Jumlah_Pelanggaran" DESC, h."Waktu_Mulai" DESC`;
+
+  const { rows } = await query(sql, params);
+  const soalCountsRes = await query(`SELECT "ID_Ujian", COUNT(*)::int AS total FROM soal GROUP BY "ID_Ujian"`);
+  const soalCountMap = {};
+  soalCountsRes.rows.forEach((r) => (soalCountMap[r.ID_Ujian] = r.total));
+
+  const nowMs = Date.now();
+  const sessions = rows.map((r) => {
+    let answeredCount = 0;
+    try {
+      const parsed = typeof r.Jawaban_JSON === 'string' ? JSON.parse(r.Jawaban_JSON || '{}') : (r.Jawaban_JSON || {});
+      answeredCount = Object.keys(parsed).length;
+    } catch (e) {}
+
+    const totalQuestions = soalCountMap[r.ID_Ujian] || 0;
+    const durasiMs = (Number(r.Durasi_Menit) || 60) * 60 * 1000;
+    const startMs = r.Waktu_Mulai ? new Date(r.Waktu_Mulai).getTime() : nowMs;
+    const remainingSec = Math.floor((durasiMs - (nowMs - startMs)) / 1000);
+    const lastSyncMs = r.Terakhir_Sinkron ? new Date(r.Terakhir_Sinkron).getTime() : startMs;
+    const isOnline = nowMs - lastSyncMs < 150000; // sinkron dalam 2.5 menit terakhir
+
+    return {
+      ID_Hasil: r.ID_Hasil,
+      ID_Peserta: r.ID_Peserta,
+      Nama_Peserta: r.Nama_Peserta || 'Peserta',
+      Kode_Akses: r.Kode_Akses || '-',
+      Rombel: r.Rombel || 'Umum',
+      ID_Ujian: r.ID_Ujian,
+      Nama_Ujian: r.Nama_Ujian || r.ID_Ujian,
+      answeredCount,
+      totalQuestions,
+      remainingSeconds: remainingSec,
+      isOvertime: remainingSec < 0,
+      cheatViolations: Number(r.Jumlah_Pelanggaran) || 0,
+      waktuMulai: r.Waktu_Mulai,
+      lastSyncISO: r.Terakhir_Sinkron || r.Waktu_Mulai,
+      isOnline,
+      isDeviceLocked: Boolean(r.Active_Token),
+      deviceInfo: r.Device_Info || ''
+    };
+  });
+
+  return createResponse(true, sessions, 'OK');
+}
+
+/**
+ * Force Submit oleh Pengawas/Admin — menyelesaikan sesi peserta langsung dari Cloud Auto-Save terakhir
+ */
+async function forceSubmitExamSession(idHasil) {
+  if (!idHasil) return createResponse(false, null, 'ID_Hasil wajib disertakan.');
+  const sessionRow = await queryOne(
+    `SELECT * FROM hasil_ujian WHERE "ID_Hasil" = $1 AND "Status" = 'Sedang Berjalan'`,
+    [idHasil]
+  );
+  if (!sessionRow) {
+    return createResponse(false, null, 'Sesi ujian aktif tidak ditemukan atau sudah diselesaikan sebelumnya.');
+  }
+
+  const { ujian, error: ownErr } = await assertExamOwnership(sessionRow.ID_Ujian);
+  if (ownErr) return createResponse(false, null, ownErr);
+
+  let jawabanObj = {};
+  try {
+    jawabanObj = typeof sessionRow.Jawaban_JSON === 'string'
+      ? JSON.parse(sessionRow.Jawaban_JSON || '{}')
+      : (sessionRow.Jawaban_JSON || {});
+  } catch (e) { jawabanObj = {}; }
+
+  const { skorSesi, scoreInfo, statusLulus } = await gradeAnswersForExam(
+    sessionRow.ID_Peserta,
+    ujian,
+    jawabanObj
+  );
+
+  await query(
+    `UPDATE hasil_ujian
+     SET "Skor_Listening" = $1, "Skor_Grammar" = $2, "Skor_Reading" = $3,
+         "Scaled_Listening" = $4, "Scaled_Grammar" = $5, "Scaled_Reading" = $6,
+         "Skor_Total" = $7, "Skema_Skor" = $8, "Level_CEFR" = $9,
+         "Status_Lulus" = $10, "Waktu_Selesai" = NOW(), "Status" = 'Selesai'
+     WHERE "ID_Hasil" = $11`,
+    [
+      skorSesi.Listening,
+      skorSesi.Grammar,
+      skorSesi.Reading,
+      scoreInfo.scaledListening,
+      scoreInfo.scaledGrammar,
+      scoreInfo.scaledReading,
+      scoreInfo.skorTotal,
+      scoreInfo.effectiveMode,
+      scoreInfo.cefrLevel,
+      statusLulus,
+      idHasil
+    ]
+  );
+
+  await query(
+    `UPDATE peserta SET "Status_Kode" = 'Used', "Active_Token" = NULL WHERE "ID_Peserta" = $1`,
+    [sessionRow.ID_Peserta]
+  );
+
+  const auth = getAuthContext();
+  await logActivity(
+    auth?.role === 'admin' ? 'Administrator' : 'Pengawas/Dosen',
+    auth?.name || 'Pengawas',
+    'Force Submit Ujian Peserta',
+    `${sessionRow.Nama_Peserta} (${sessionRow.ID_Ujian}) — Skor: ${scoreInfo.skorTotal}/${scoreInfo.skalaMax} (${statusLulus})`
+  );
+
+  return createResponse(
+    true,
+    {
+      ID_Hasil: idHasil,
+      skorTotal: scoreInfo.skorTotal,
+      skalaMax: scoreInfo.skalaMax,
+      statusLulus
+    },
+    `Sesi ujian "${sessionRow.Nama_Peserta}" berhasil diselesaikan paksa (Skor: ${scoreInfo.skorTotal}/${scoreInfo.skalaMax} — ${statusLulus}).`
+  );
 }
 
 async function getItemAnalysis(idUjian) {
@@ -1008,5 +1247,7 @@ module.exports = {
   updateQuestion,
   addSingleQuestion,
   getExamResultsForLecturer,
+  getLiveProctoringSessions,
+  forceSubmitExamSession,
   getItemAnalysis
 };
